@@ -126,7 +126,7 @@ internal partial class RecorderWindow:Window
     private void Build()
     {
         Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("Styles.xaml",UriKind.Relative)});
-        Title="轻录音";Width=MinWidth=480;Height=MinHeight=600;
+        Title="轻录音";Width=MinWidth=480;Height=Math.Min(698,SystemParameters.WorkArea.Height-8);MinHeight=Math.Min(580,Height);
         ShowInTaskbar=false;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         Icon=BitmapFrame.Create(new Uri("pack://application:,,,/Recorder.ico"));
@@ -135,12 +135,12 @@ internal partial class RecorderWindow:Window
         WindowChrome.SetWindowChrome(this,new WindowChrome{CaptionHeight=32,CornerRadius=new(8),GlassFrameThickness=new(0),ResizeBorderThickness=new(5),UseAeroCaptionButtons=false});
         normal.RowDefinitions.Add(new(){Height=new GridLength(32)});normal.RowDefinitions.Add(new());
         normal.Children.Add(Titlebar());
-        ready=BuildReady();done=BuildDone();
-        foreach(var page in new[]{ready,done})
-        {
-            page.Width=432;page.HorizontalAlignment=HorizontalAlignment.Center;Grid.SetRow(page,1);
-            normal.Children.Add(page);
-        }
+        ready=BuildReady();done=BuildDone();screenPage=BuildScreen();
+        tabs=BuildTabs();
+        var pages=Stack(false,tabs,ready,screenPage,liveVideo,done);
+        pages.Width=432;
+        var fit=new Viewbox{Child=pages,Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,Margin=new(8)};
+        Grid.SetRow(fit,1);normal.Children.Add(fit);
         done.Visibility=Visibility.Collapsed;
         overlay.Visibility=Visibility.Collapsed;
         overlay.Background=ColorOf("#48000000");
@@ -167,7 +167,7 @@ internal partial class RecorderWindow:Window
         var exit=Chrome("关闭到托盘","\uE8BB",Close);
         exit.MouseEnter+=(_,_)=>{exit.Background=ColorOf("#C42B1C");exit.Content=Symbol("\uE8BB",10);((TextBlock)exit.Content).Foreground=Brushes.White;};
         exit.MouseLeave+=(_,_)=>{exit.Background=Brushes.Transparent;exit.Content=Symbol("\uE8BB",10);};
-        themeButton=Chrome("切换浅色或深色模式","\uE708",()=>{Theme(!dark);settings.Dark=dark;Save();},38);
+        themeButton=Chrome("切换浅色或深色模式","\uE708",()=>{Theme(!dark);settings.Dark=dark;Refresh();Save();},38);
         expand=Chrome("最大化或还原","\uE922",()=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized);
         return Row((0,titleStatus),(-1,themeButton),(-1,Chrome("最小化到托盘","\uE921",()=>{
             if(TrayAvailable)HideToTray();else WindowState=WindowState.Minimized;
@@ -218,7 +218,7 @@ internal partial class RecorderWindow:Window
         var sources=Card(Stack(false,SourceRow(true),Rule(),SourceRow(false)));
         hotButton=Preference("录音快捷键","\uE765",hotHint,hotKeys,EditKey);
         retentionButton=Preference("文件保留时间","\uE823",T("到期后自动删除临时文件",12,"Muted"),hoursText,()=>EditTime(false));
-        var prefs=Card(Stack(false,hotButton,Rule(),retentionButton));prefs.Margin=Gap(8);
+        var prefs=Card(Stack(false,hotButton,Rule(),retentionButton,Rule(),FolderRow(false)));prefs.Margin=Gap(8);
         return Stack(false,status,timerText,wave,actions,tip,returnToClip,heading,sources,prefs);
     }
 
@@ -233,26 +233,32 @@ internal partial class RecorderWindow:Window
         var tick=Symbol("\uE73E",34);tick.Foreground=Brushes.White;tick.FontWeight=FontWeights.Bold;emblem.Children.Add(tick);
         doneTitle.HorizontalAlignment=HorizontalAlignment.Center;doneTitle.Margin=Gap(14,0,9);
         paste.HorizontalAlignment=HorizontalAlignment.Center;
-        var keys=Stack(true);Keys(keys,"Ctrl + V");paste.Children.Add(T("按  ",14,"Muted"));paste.Children.Add(keys);paste.Children.Add(T("  即可粘贴录音文件",14,"Muted"));
-        var file=Symbol("\uE8D6",36,"Accent");
+        var keys=Stack(true);Keys(keys,"Ctrl + V");paste.Children.Add(T("按  ",14,"Muted"));paste.Children.Add(keys);paste.Children.Add(pasteSuffix);
+        fileSymbol=Symbol("\uE8D6",32,"Accent");
+        var file=fileSymbol;
         meta.Margin=Gap(4);
         var desc=Stack(false,fileName,meta);desc.Margin=Gap(0,12);
-        var header=Row((42,file),(0,desc));header.Margin=new(19,20,20,0);
+        desc.ToolTip="打开文件夹";desc.Cursor=Cursors.Hand;
+        desc.MouseLeftButtonUp+=(_,_)=>{if(clip!=null)OpenPath(System.IO.Path.GetDirectoryName(clip.Path)!);};
+        var header=Row((42,file),(0,desc));header.Margin=new(19,14,20,12);
         play=ButtonOf("播放",Symbol("\uE768",18,"On"),Play,true);play.Width=40;play.VerticalAlignment=VerticalAlignment.Top;
         play.Clip=new EllipseGeometry(new Point(20,20),20,20);
         preview.Height=40;preview.Cursor=Cursors.Hand;preview.MouseLeftButtonDown+=(_,e)=>Seek(e.GetPosition(preview).X/preview.ActualWidth);
         var stamps=Row((0,elapsed),(-1,total));stamps.Margin=Gap(5);
         var track=Stack(false,preview,stamps);track.Margin=Gap(0,16);
-        var controls=Row((40,play),(0,track));controls.Margin=new(22,23,22,21);
+        var controls=Row((40,play),(0,track));controls.Margin=new(22,10,22,20);
         amend=ButtonOf("更改保留时间",T("更改",13,"Link"),()=>EditTime(true),quiet:true);amend.Width=48;amend.Height=32;
         until.Margin=Gap(0,9);
         var expires=Row((18,Symbol("\uE823",16)),(0,until),(-1,amend));
         expires.Height=54;expires.Margin=new(22,0,12,0);
-        var fileCard=Card(Stack(false,header,controls,Rule(),expires));fileCard.Margin=Gap(26,0,20);
+        audioControls=controls;
+        movieControls=BuildMoviePlayer();
+        var fileCard=Card(Stack(false,movieControls,header,controls,Rule(),expires));fileCard.Margin=Gap(16,0,16);
         repeat=ButtonOf("再次复制",Caption("\uE8C8","再次复制",false),()=>CopyAgain());repeat.Margin=Gap(0,0,0,6);
         fresh=ButtonOf("新录音",Caption("\uE710","新录音",true),Ready,true);fresh.Margin=Gap(0,6);
         againHint=ButtonOf("更改录音快捷键",Stack(true,T("按  ",13,"Muted"),againKeys,T("  直接开始下一条录音",13,"Muted")),EditKey,quiet:true);
         againHint.Height=30;againHint.HorizontalAlignment=HorizontalAlignment.Center;againHint.Margin=Gap(11);
-        return Stack(false,emblem,doneTitle,paste,fileCard,Row((0,repeat),(0,fresh)),againHint);
+        var buttons=Row((0,repeat),(0,fresh));
+        return Stack(false,emblem,doneTitle,paste,fileCard,buttons,againHint,resultInfo);
     }
 }

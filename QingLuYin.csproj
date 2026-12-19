@@ -4,14 +4,19 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <UseWPF>true</UseWPF>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ApplicationIcon>Recorder.ico</ApplicationIcon>
     <AssemblyName>轻录音</AssemblyName>
     <RootNamespace>QingLuYin</RootNamespace>
     <Product>轻录音</Product>
-    <Description>麦克风与系统声音录制</Description>
-    <Version>1.2.0</Version>
+    <Description>麦克风、电脑声音与屏幕录制</Description>
+    <Version>1.3.0</Version>
+    <Platform>x64</Platform>
+    <PlatformTarget>x64</PlatformTarget>
+    <!-- ScreenRecorderLib contains mixed-mode native code. Load it from the bundle extraction directory. -->
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <SelfContained>false</SelfContained>
@@ -20,6 +25,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="ScreenRecorderLib" Version="7.0.1" />
+    <EmbeddedResource Include="ScreenRecorderLib-LICENSE.txt" />
     <Resource Include="Recorder.ico" />
     <EmbeddedResource Include="NAudio-LICENSE.txt" />
   </ItemGroup>

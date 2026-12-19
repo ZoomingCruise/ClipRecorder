@@ -6,6 +6,7 @@ namespace QingLuYin;
 
 internal static class Program
 {
+    internal static string DataRoot {get;}=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"QingLuYin");
     public static void Log(Exception ex)
     {
         try

@@ -18,3 +18,7 @@ Desktop.ini
 # Local recordings and preferences
 Recordings/
 settings.json
+.QingLuYin-*/
+*.wav
+*.m4a
+*.mp4

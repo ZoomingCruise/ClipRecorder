@@ -22,7 +22,35 @@ internal partial class VoiceBar : Window
     private NativePoint dragStart,dragOffset;
     private bool moved;
     private static NativePoint? lastCenter;
-    private bool complete;
+    private bool complete,video;
+    internal void ConfigureVideo(CaptureKind kind,string resolution)
+    {
+        // Layered WPF windows cannot use WDA_EXCLUDEFROMCAPTURE on some
+        // Windows 10 builds. Use a normal HWND clipped to the capsule instead.
+        AllowsTransparency=false;
+        Background=new SolidColorBrush(Color.FromRgb(26,32,44));
+        Surface.Effect=null;Surface.Margin=new Thickness(0);
+        video=true;Width=370;Height=52;Title="轻录音 · 录屏控制条";
+        Grip.ToolTip="拖动控制条 · 双击打开主窗口";
+        Dimensions.Text=resolution;
+        CaptureType.Child=RecorderIcons.Icon(RecorderIcons.Range(kind),16,ink:new SolidColorBrush(Color.FromRgb(129,204,255)));
+        Elapsed.Text="00:00:00";Signal.Visibility=Visibility.Collapsed;
+        ScreenInfo.Visibility=OpenVideo.Visibility=Visibility.Visible;
+        SetPaused(false);
+        SizeChanged+=(_,_)=>RoundCapsule();
+        DpiChanged+=(_,_)=>Dispatcher.InvokeAsync(RoundCapsule);
+    }
+    private void RoundCapsule()
+    {
+        if(hwnd==IntPtr.Zero || !GetWindowRect(hwnd,out var box))return;
+        int height=box.Bottom-box.Top;
+        IntPtr r=CreateRoundRectRgn(0,0,box.Right-box.Left+1,height+1,height,height);
+        if(r!=IntPtr.Zero && SetWindowRgn(hwnd,r,true)==0)DeleteObject(r);
+    }
+    [DllImport("gdi32.dll")]private static extern IntPtr CreateRoundRectRgn(int l,int t,int r,int b,int w,int h);
+    [DllImport("user32.dll")]private static extern int SetWindowRgn(IntPtr hwnd,IntPtr region,bool redraw);
+    [DllImport("gdi32.dll")]private static extern bool DeleteObject(IntPtr item);
+    private void OnOpen(object sender,RoutedEventArgs e)=>RestoreRequested?.Invoke();
     public event Action? PauseRequested, StopRequested, CopyRequested, RestoreRequested;
     public VoiceBar()
     {
@@ -50,6 +78,11 @@ internal partial class VoiceBar : Window
         Finish.ToolTip=string.IsNullOrEmpty(hotkey)?"停止并复制":"停止并复制 ("+hotkey+")";
         var helper=new WindowInteropHelper(this);
         helper.EnsureHandle();
+        if(video)
+        {
+            RoundCapsule();
+            if(!DesktopCapture.Exclude(this))throw new InvalidOperationException("无法从录屏中排除控制条。"+Marshal.GetLastWin32Error());
+        }
         UpdateLayout();
         GetCursorPos(out var mouse);
         var area=WorkArea(lastCenter??mouse);
@@ -76,9 +109,11 @@ internal partial class VoiceBar : Window
         Light.Fill=paused?Amber:Red;
         Halo.Fill=new SolidColorBrush(paused?Color.FromArgb(25,255,195,100):Color.FromArgb(33,255,86,99));
         Paused.Visibility=PlayShape.Visibility=paused?Visibility.Visible:Visibility.Collapsed;
-        Signal.Visibility=PauseShape.Visibility=paused?Visibility.Collapsed:Visibility.Visible;
+        PauseShape.Visibility=paused?Visibility.Collapsed:Visibility.Visible;
+        Signal.Visibility=paused||video?Visibility.Collapsed:Visibility.Visible;
+        ScreenInfo.Visibility=video&&!paused?Visibility.Visible:Visibility.Collapsed;
         Hold.Background=paused?ResumeBlue:Neutral;
-        string action=paused?"继续录音":"暂停录音";
+        string action=(paused?"继续":"暂停")+(video?"录屏":"录音");
         Hold.ToolTip=action;
         AutomationProperties.SetName(Hold,action);
     }
@@ -91,7 +126,7 @@ internal partial class VoiceBar : Window
     public void Saving()
     {
         complete=true;Hold.IsEnabled=Finish.IsEnabled=false;
-        Paused.Visibility=Visibility.Visible;Signal.Visibility=Visibility.Collapsed;
+        Paused.Visibility=Visibility.Visible;Signal.Visibility=ScreenInfo.Visibility=Visibility.Collapsed;
         PauseText.Text="正在保存";PauseText.Foreground=Brushes.LightGray;
         Light.Fill=Brushes.Silver;
     }
@@ -105,7 +140,7 @@ internal partial class VoiceBar : Window
         Live.Visibility=Visibility.Collapsed;
         Result.Visibility=Visibility.Visible;
         Mark.Fill=ok?Mint:Amber;
-        ResultLabel.Text=ok?(again?"已重新复制":"已复制"):"复制失败，点击右侧重试";
+        ResultLabel.Text=ok?(again?"已重新复制":video?"视频已复制":"已复制"):"复制失败，点击右侧重试";
         Check.Visibility=Keys.Visibility=ok?Visibility.Visible:Visibility.Collapsed;
         Alert.Visibility=ok?Visibility.Collapsed:Visibility.Visible;
         Recopy.IsEnabled=true;

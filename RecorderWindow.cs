@@ -19,9 +19,9 @@ internal partial class RecorderWindow
     private readonly DispatcherTimer tick=new(){Interval=TimeSpan.FromMilliseconds(60)};
     private readonly DispatcherTimer cleanup=new(){Interval=TimeSpan.FromSeconds(2)};
     private readonly List<float> peaks=new();
-    private GlobalKey? global;
+    private GlobalKey? global,screenKey;
     private VoiceBar? voiceBar;
-    private Session? session;
+    private IRecording? session;
     private Clip? clip;
     private WaveStream? reader;
     private WasapiOut? output;
@@ -40,11 +40,17 @@ internal partial class RecorderWindow
         Refresh();
         SourceInitialized+=(_,_)=>{
             global=new GlobalKey(this,OnHotkey);
-            if(!global.Assign(settings.Key,settings.Mods))Inform("快捷键被占用，请更改录音快捷键。",true);
+            screenKey=new GlobalKey(this,OnScreenKey,0x716);
+            bool audioOk=global.Assign(settings.Key,settings.Mods);
+            bool videoOk=(Video.Key==0 || (Video.Key,Video.Mods)!=(settings.Key,settings.Mods)) && screenKey.Assign(Video.Key,Video.Mods);
+            if(!audioOk||!videoOk){
+                videoTab=audioOk;
+                Inform((audioOk?"录屏":"录音")+"快捷键已被占用，请更改。",true);
+            }
             Refresh();
         };
         StateChanged+=(_,_)=>HandleStateChange();
-        IsVisibleChanged+=(_,_)=>RefreshTimer();
+        IsVisibleChanged+=(_,_)=>{RefreshTimer();if(IsVisible)LoadMovie();else PauseMovie();};
         tick.Tick+=(_,_)=>Tick();
         cleanup.Tick+=(_,_)=>{
             CheckExpiry();
@@ -54,9 +60,9 @@ internal partial class RecorderWindow
         Closing+=ClosingWindow;
         Closed+=(_,_)=>{
             closed=true;tick.Stop();cleanup.Stop();noticeTimer.Stop();
-            tray?.Dispose();global?.Dispose();ReleasePlayer();voiceBar?.Close();notice?.Close();
+            tray?.Dispose();global?.Dispose();screenKey?.Dispose();ReleasePlayer();voiceBar?.Close();notice?.Close();
         };
-        Activated+=(_,_)=>{if(!busy && session==null && clip==null && !modal)RefreshDevices();};
+        Activated+=(_,_)=>{if(!busy && session==null && (clip==null||showSettings) && !modal)RefreshDevices();};
         PreviewKeyDown+=KeyDownInWindow;
     }
     private void Save()
@@ -66,32 +72,28 @@ internal partial class RecorderWindow
     }
     private void RefreshDevices()
     {
-        static Endpoint? Get(bool input,string? id)
-        {
-            try
-            {
-                var available=Endpoint.List(input);
-                return id==null ? available.FirstOrDefault() : available.FirstOrDefault(item=>item.Id==id);
-            } catch{return null;}
-        }
-        inputDevice=Get(true,settings.MicId);speakerDevice=Get(false,settings.OutputId);
+        inputDevice=Endpoint.Resolve(true,settings.MicId);speakerDevice=Endpoint.Resolve(false,settings.OutputId);
         micName.Text=inputDevice?.Name??"设备不可用，请重新选择";
         outputName.Text=speakerDevice?.Name??"设备不可用，请重新选择";
         micName.ToolTip=micName.Text;outputName.ToolTip=outputName.Text;
+        screenMicName.Text=(Video.MicId==settings.MicId?inputDevice:Endpoint.Resolve(true,Video.MicId))?.Name??"设备不可用";
+        screenPcName.Text=(Video.OutputId==settings.OutputId?speakerDevice:Endpoint.Resolve(false,Video.OutputId))?.Name??"设备不可用";
+        screenMicName.ToolTip=screenMicName.Text;screenPcName.ToolTip=screenPcName.Text;
     }
-    private void Devices(bool input)
+    private void Devices(bool input,bool screen=false)
     {
         if(session!=null || busy)return;
-        Button anchor=input?micSelect:outputSelect;
+        Button anchor=screen?(input?screenMicSelect:screenPcSelect):(input?micSelect:outputSelect);
         var menu=new ContextMenu{PlacementTarget=anchor,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom,
             Background=C("Panel"),Foreground=C("Ink"),MaxWidth=410};
         var items=Endpoint.List(input);
-        var saved=input?settings.MicId:settings.OutputId;
+        var saved=screen?(input?Video.MicId:Video.OutputId):(input?settings.MicId:settings.OutputId);
         void Add(string title,string? id)
         {
             var choice=new MenuItem{Header=title,IsChecked=id==saved,Padding=new(8,6,8,6)};
             choice.Click+=(_,_)=>{
-                if(input)settings.MicId=id;else settings.OutputId=id;
+                if(screen){if(input)Video.MicId=id;else Video.OutputId=id;}
+                else if(input)settings.MicId=id;else settings.OutputId=id;
                 RefreshDevices();Refresh();Save();
             };
             menu.Items.Add(choice);
@@ -103,7 +105,7 @@ internal partial class RecorderWindow
     }
     private void Refresh()
     {
-        bool recording=session!=null,paused=session?.Mix.Paused==true;
+        bool recording=session!=null,paused=session?.Paused==true;
         bool idle=!recording && !busy;
         bool none=!settings.Mic && !settings.Desktop;
         wave.Idle=idle && !none;
@@ -135,8 +137,12 @@ internal partial class RecorderWindow
         hint.Text=none?"请至少选择一个录音来源":recording && settings.Mic && settings.Desktop?"两路声音将合并为一个录音文件":"录音结束后，文件将自动复制到剪贴板";
         Paint(hint,TextBlock.ForegroundProperty,none?"Red":"Muted");
         pause.Content=Caption(paused?"\uE768":"\uE769",paused?"继续":"暂停",false);
-        Title=recording?(paused?"已暂停":"正在录音")+" · 轻录音":"轻录音";
-        string keyTip=enabled?keyName+(recording?" 停止并复制":" 开始录音"):settings.Key==0?"快捷键已停用":"快捷键被占用";
+        if(session is VideoSession)stateText.Text=busy?"正在保存…":paused?"已暂停":"正在录屏";
+        Title=recording?stateText.Text+" · 轻录音":"轻录音";
+        string keyTip=enabled?keyName+(recording?" 停止并复制":" 开始录音"):"";
+        if(session is VideoSession)keyTip=screenKey?.Enabled==true?GlobalKey.Text(Video.Key,Video.Mods)+" 停止并复制":"从托盘停止";
+        else if(!recording && screenKey?.Enabled==true)keyTip+=(keyTip==""?"":"  ·  ")+GlobalKey.Text(Video.Key,Video.Mods)+" 选择录屏范围";
+        RefreshScreen(complete);
         tray?.Update("轻录音 · "+stateText.Text+"\n"+keyTip,recording,paused);
         RefreshTimer();
     }
@@ -151,18 +157,19 @@ internal partial class RecorderWindow
         try
         {
             var bar=new VoiceBar();
+            if(session is VideoSession v)bar.ConfigureVideo(v.Target.Kind,v.Resolution);
             voiceBar=bar;
             bar.Closed+=(_,_)=>{if(ReferenceEquals(voiceBar,bar))voiceBar=null;};
             bar.PauseRequested+=()=>{if(!closing && !busy){if(modal)CloseDialog();Pause();}};
             bar.StopRequested+=()=>{if(modal)CloseDialog();Toggle();};
             bar.CopyRequested+=CopyAgain;
             bar.RestoreRequested+=RestoreWindow;
-            bar.Present(GlobalKey.Text(settings.Key,settings.Mods),this);
+            bar.Present(session is VideoSession?GlobalKey.Text(Video.Key,Video.Mods):GlobalKey.Text(settings.Key,settings.Mods),this);
         }
         catch(Exception ex)
         {
             Program.Log(ex);voiceBar?.Close();
-            Inform("录音已开始，语音条无法显示。可用快捷键停止。",true);
+            Inform("录制已开始，控制条无法显示。可从托盘停止。",true);
         }
     }
     private async void OnHotkey()
@@ -172,6 +179,7 @@ internal partial class RecorderWindow
             if(keyMode && keyboardField?.IsKeyboardFocusWithin==true)SetCandidate(settings.Key,settings.Mods);
             return;
         }
+        if(picker!=null || videoStarting || session is VideoSession)return;
         if(starting){stopPending=true;return;}
         if(busy||closing||closed)return;
         if(session==null)await StartAsync(fromShortcut:true);
@@ -179,7 +187,7 @@ internal partial class RecorderWindow
     }
     private async void Toggle()
     {
-        if(busy||modal||closing||closed)return;
+        if(busy||modal||closing||closed||picker!=null)return;
         if(session==null)await StartAsync();
         else await StopAsync();
     }
@@ -191,14 +199,15 @@ internal partial class RecorderWindow
         {
             Inform("录音设备不可用，请重新选择设备。",true);return;
         }
-        voiceBar?.Close();
+        voiceBar?.Close();videoTab=false;
         ReleasePlayer();clip=null;busy=starting=true;stopPending=false;
         sources=settings.Mic?(settings.Desktop?"麦克风和电脑声音":"麦克风"):"电脑声音";
         peaks.Clear();wave.Clear();micMeter.Clear();pcMeter.Clear();
         timerText.Text="00:00:00";noticeTimer.Stop();notice?.Hide();Refresh();
-        string folder=Store.NewFolder();
+        string? folder=null;
         try
         {
+            folder=Store.NewFolder(settings.Folder(false));
             var next=new Session(settings.Mic?inputDevice?.Id:null,settings.Desktop?speakerDevice?.Id:null,folder);
             await Task.Run(next.Start);
             session=next;
@@ -206,8 +215,10 @@ internal partial class RecorderWindow
         catch(Exception e)
         {
             Program.Log(e);
-            try{if(Directory.Exists(folder))Directory.Delete(folder);}catch{}
-            Inform(e.HResult==unchecked((int)0x80070005)?"无法使用麦克风，请检查 Windows 麦克风权限。":"无法启动录音，请检查设备是否被独占或已断开。",true);
+            Store.Discard(folder);
+            Inform(folder==null?"无法写入录音，请检查存放位置和剩余空间。":
+                settings.Mic && e.HResult==unchecked((int)0x80070005)?"无法使用麦克风，请检查 Windows 麦克风权限。":
+                "无法启动录音，请检查设备是否被独占或已断开。",true);
         }
         finally {busy=starting=false;Refresh();}
         if(session!=null && fromShortcut)PresentBar();
@@ -216,37 +227,48 @@ internal partial class RecorderWindow
     private void Pause()
     {
         if(session==null||busy)return;
-        if(session.Mix.Paused)session.Mix.Resume();else session.Mix.Pause();
-        voiceBar?.SetPaused(session.Mix.Paused);
+        if(session is VideoSession v && v.Target.Kind==CaptureKind.Window && session.Paused && !DesktopCapture.Available(v.Target.Handle)){
+            Inform("请先恢复所选窗口，再继续录屏。",true);return;
+        }
+        if(session.Paused)session.Resume();else session.Pause();
+        voiceBar?.SetPaused(session.Paused);
         micMeter.Clear();pcMeter.Clear();Refresh();
     }
     private async Task StopAsync()
     {
-        if(session is not Session last || busy)return;
+        if(session is not IRecording last || busy)return;
+        bool video=last is VideoSession;
+        if(modal)CloseDialog();
         busy=true;var end=DateTimeOffset.Now;
         try
         {
             var stopped=last.StopAsync();voiceBar?.Saving();Refresh();
             string path=await stopped;
-            clip=Store.Complete(path,end,settings.Hours,last.Mix.Duration,sources);
+            clip=Store.Complete(path,end,settings.Hours,last.Duration,sources);
             cleanup.Start();
             session=null;
-            preview.Load(peaks);seek=0;elapsed.Text="00:00";total.Text=Clock(clip.Length);
+            if(!video)preview.Load(peaks);
+            seek=0;elapsed.Text="00:00";total.Text=Clock(clip.Length);
             fileName.Text=Path.GetFileName(clip.Path);fileName.ToolTip=clip.Path;
             var bytes=new FileInfo(clip.Path).Length;
             meta.Text=(bytes<1048576?Math.Max(1,bytes/1024)+" KB":(bytes/1048576d).ToString("0.0")+" MB")+"  ·  "+sources;
+            if(last is VideoSession movieSession)
+            {
+                movieMeta=movieSession.Resolution+"  ·  "+meta.Text.Split("  ·  ")[0];
+                meta.Text=Clock(clip.Length)+"  ·  "+movieMeta;
+            }
             ExpiryText();
             var ok=await Store.Copy(clip);
             Copied(ok);
             voiceBar?.ShowResult(ok);
-            if(last.Error!=null){Program.Log(last.Error);Inform(ok?"设备中断，已复制中断前的录音。":"设备中断，已保留中断前的录音。",true);}
+            if(last.Error!=null){Program.Log(last.Error);Inform(ok?"录制中断，已复制可用部分。":"录制中断，已保留可用部分。",true);}
             else if(voiceBar==null && (!IsActive||WindowState==WindowState.Minimized ||!ok))
-                Inform(ok?"录音已复制，按 Ctrl + V 即可粘贴":"复制失败，请点击「再次复制」。",!ok);
+                Inform(ok?"文件已复制，按 Ctrl + V 即可粘贴":"复制失败，请点击「再次复制」。",!ok);
         }
         catch(Exception ex)
         {
             Program.Log(ex);session=null;clip=null;timerText.Text="00:00:00";wave.Clear();voiceBar?.Close();
-            Inform("录音保存失败。"+ex.GetBaseException().Message,true);
+            Inform((video?"录屏":"录音")+"保存失败。"+ex.GetBaseException().Message,true);
         }
         finally
         {
@@ -255,7 +277,7 @@ internal partial class RecorderWindow
     }
     private void Copied(bool success)
     {
-        doneTitle.Text=success?"已复制到剪贴板":"录音已保存，复制失败";
+        doneTitle.Text=success?(clip?.IsVideo==true?"视频已复制到剪贴板":"已复制到剪贴板"):"文件已保存，复制失败";
         paste.Visibility=VisibleIf(success);
         repeat.Content=Caption("\uE8C8","再次复制",false);
         lastCopy=default;
@@ -276,7 +298,7 @@ internal partial class RecorderWindow
     }
     private void Ready()
     {
-        voiceBar?.Close();ReleasePlayer();clip=null;wave.Clear();timerText.Text="00:00:00";
+        voiceBar?.Close();ReleasePlayer();videoTab=clip?.IsVideo??videoTab;clip=null;wave.Clear();timerText.Text="00:00:00";
         RefreshDevices();Refresh();
     }
     private void ExpiryText()
@@ -314,7 +336,7 @@ internal partial class RecorderWindow
     }
     private void ReleasePlayer()
     {
-        var player=output;output=null;
+        ReleaseMovie();var player=output;output=null;
         try{player?.Stop();player?.Dispose();}catch{}
         reader?.Dispose();reader=null;
         play.Content=Symbol("\uE768",18,"On");
@@ -324,7 +346,8 @@ internal partial class RecorderWindow
         if(session!=null && !busy)
         {
             if(session.Error!=null){if(modal)CloseDialog();Toggle();return;}
-            var mix=session.Mix;
+            if(session is VideoSession video){TickScreen(video);return;}
+            var mix=((Session)session).Mix;
             timerText.Text=Clock(mix.Duration,true);
             if(!mix.Paused)
             {
@@ -335,7 +358,8 @@ internal partial class RecorderWindow
         }
         if(clip!=null)
         {
-            if(reader!=null && output?.PlaybackState==PlaybackState.Playing)
+            if(clip.IsVideo && loadedPath!=null)TickMovie(clip);
+            else if(reader!=null && output?.PlaybackState==PlaybackState.Playing)
             {
                 seek=reader.CurrentTime.TotalSeconds/Math.Max(.01,reader.TotalTime.TotalSeconds);
                 preview.Progress=seek;elapsed.Text=Clock(reader.CurrentTime);
@@ -352,6 +376,6 @@ internal partial class RecorderWindow
         if(clip.Expires>DateTimeOffset.Now){if(IsVisible)ExpiryText();return;}
         if(modal)CloseDialog();
         Ready();
-        if(IsVisible)Inform("上一条录音已过期。");
+        if(IsVisible)Inform("上次录制的文件已过期。");
     }
 }

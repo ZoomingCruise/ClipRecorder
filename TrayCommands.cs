@@ -21,7 +21,7 @@ internal partial class RecorderWindow
         try{tray=new TrayIcon(this,RestoreWindow,TrayMenu,TrayUnavailable);}
         catch(Exception ex){Program.Log(ex);TrayUnavailable();}
         Refresh();
-        if(settings.Key!=0 && global?.Enabled!=true)RestoreWindow();
+        if(settings.Key!=0 && global?.Enabled!=true || Video.Key!=0 && screenKey?.Enabled!=true)RestoreWindow();
     }
     private void TrayUnavailable()
     {
@@ -33,12 +33,17 @@ internal partial class RecorderWindow
     {
         var current=session;
         var previous=clip;
+        if(picker!=null)return new(){new("继续选择录屏范围",picker.Activate),new("取消录屏",picker.Cancel)};
         var items=new List<TrayIcon.Item>{new("打开设置",OpenSettings,!busy)};
+        if(current==null){
+            items.Add(new("开始录音\t"+GlobalKey.Text(settings.Key,settings.Mods),()=>{if(session==null&&!busy){if(modal)CloseDialog();Toggle();}},!busy));
+            items.Add(new("开始录屏…\t"+GlobalKey.Text(Video.Key,Video.Mods),()=>{if(modal)CloseDialog();ChooseScreen();},!busy));
+        }
         if(current!=null)
         {
-            bool paused=current.Mix.Paused;
-            items.Add(new(paused?"继续录音":"暂停录音",()=>{
-                if(session!=current || busy || closing || current.Mix.Paused!=paused)return;
+            bool paused=current.Paused;
+            items.Add(new((paused?"继续":"暂停")+(current is VideoSession?"录屏":"录音"),()=>{
+                if(session!=current || busy || closing || current.Paused!=paused)return;
                 if(modal)CloseDialog();
                 Pause();
             },!busy));
@@ -50,12 +55,13 @@ internal partial class RecorderWindow
         }
         else if(previous!=null)
         {
-            items.Add(new("查看上次录音",RestoreWindow,!busy));
+            items.Add(new(previous.IsVideo?"查看上次录屏":"查看上次录音",RestoreWindow,!busy));
             items.Add(new("再次复制",()=>{if(clip==previous)CopyAgain();},!busy && repeat.IsEnabled));
         }
         items.Add(new(""));
-        items.Add(new("录音快捷键…\t"+GlobalKey.Text(settings.Key,settings.Mods),()=>OpenEditor(EditKey),!busy));
-        items.Add(new("文件保留时间…\t"+Retention(settings.Hours),()=>OpenEditor(()=>EditTime(false)),!busy));
+        items.Add(new("录音快捷键…\t"+GlobalKey.Text(settings.Key,settings.Mods),()=>{videoTab=false;OpenEditor(EditKey);},!busy&&current==null));
+        items.Add(new("录屏快捷键…\t"+GlobalKey.Text(Video.Key,Video.Mods),()=>{videoTab=true;OpenEditor(EditScreenKey);},!busy&&current==null));
+        items.Add(new("文件保留时间…\t"+Retention(settings.Hours),()=>OpenEditor(()=>EditTime(false)),!busy&&current==null));
         items.Add(new(""));
         items.Add(new("退出轻录音",ExitFromTray,!busy && !closing));
         return items;
@@ -71,7 +77,7 @@ internal partial class RecorderWindow
         if(busy || closed || closing)return;
         if(modal)CloseDialog();
         if(output?.PlaybackState==PlaybackState.Playing)Play();
-        showSettings=clip!=null;
+        PauseMovie();showSettings=clip!=null;
         if(showSettings){timerText.Text="00:00:00";wave.Clear();}
         if(session==null)RefreshDevices();
         Refresh();
@@ -79,7 +85,8 @@ internal partial class RecorderWindow
     }
     internal void RestoreWindow()
     {
-        if(closed || closing)return;
+        if(closed || closing || videoStarting)return;
+        if(picker!=null){picker.Activate();return;}
         if(showSettings && !modal){showSettings=false;Refresh();}
         BringToFront();
     }
@@ -87,6 +94,7 @@ internal partial class RecorderWindow
     {
         if(WindowState==WindowState.Minimized)WindowState=restoreState;
         if(!IsVisible)Show();
+        LoadMovie();
         Activate();
     }
     private void HideToTray()
@@ -119,7 +127,7 @@ internal partial class RecorderWindow
         {
             RestoreWindow();
             closing=true;
-            if(MessageBox.Show(this,"是否停止录音、复制文件并退出？","轻录音",MessageBoxButton.OKCancel,
+            if(MessageBox.Show(this,"是否停止录制、复制文件并退出？","轻录音",MessageBoxButton.OKCancel,
                 MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK)
             {closing=false;return;}
             await StopAsync();

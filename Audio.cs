@@ -13,6 +13,18 @@ namespace QingLuYin;
 
 internal sealed record Endpoint(string Id, string Name, bool Default)
 {
+    public static Endpoint? Resolve(bool mic,string? id)
+    {
+        try
+        {
+            using var api=new MMDeviceEnumerator();
+            var flow=mic?DataFlow.Capture:DataFlow.Render;
+            using var device=id==null?api.GetDefaultAudioEndpoint(flow,Role.Multimedia):api.GetDevice(id);
+            return device.State==DeviceState.Active && device.DataFlow==flow
+                ?new Endpoint(device.ID,device.FriendlyName,id==null):null;
+        }
+        catch{return null;}
+    }
     public static List<Endpoint> List(bool mic)
     {
         var result = new List<Endpoint>();
@@ -139,13 +151,27 @@ internal sealed class MixStream(bool dual) : IWaveProvider
     }
 }
 
-internal sealed class Session
+internal interface IRecording
+{
+    TimeSpan Duration { get; }
+    bool Paused { get; }
+    Exception? Error { get; }
+    void Pause();
+    void Resume();
+    Task<string> StopAsync();
+}
+
+internal sealed class Session : IRecording
 {
     private readonly List<WasapiCapture> captures = new();
     private readonly List<MMDevice> devices = new();
     private readonly string directory;
     private readonly string[] ids;
     public readonly MixStream Mix;
+    public TimeSpan Duration=>Mix.Duration;
+    public bool Paused=>Mix.Paused;
+    public void Pause()=>Mix.Pause();
+    public void Resume()=>Mix.Resume();
     private Task<string>? writing;
     private volatile bool stopping;
     private Exception? sourceError;

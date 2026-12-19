@@ -50,7 +50,7 @@
    <Border.Effect><DropShadowEffect Direction="270" ShadowDepth="4" BlurRadius="14" Opacity=".32" Color="#0E1C38"/></Border.Effect>
    <Grid Margin="13,0,8,0">
     <Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition/></Grid.ColumnDefinitions>
-    <Canvas Width="12" Height="20" HorizontalAlignment="Left" ToolTip="拖动语音条 · 双击打开主窗口">
+    <Canvas x:Name="Grip" Width="12" Height="20" HorizontalAlignment="Left" ToolTip="拖动语音条 · 双击打开主窗口">
      <Path Stroke="#A3AEBD" StrokeThickness="2.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
            Data="M3,5 h0.1 M8,5 h0.1 M3,10 h0.1 M8,10 h0.1 M3,15 h0.1 M8,15 h0.1"/>
     </Canvas>
@@ -64,6 +64,10 @@
      <TextBlock Grid.Column="1" Name="Elapsed" Text="00:00" FontSize="16" MinWidth="46" FontWeight="SemiBold" Margin="2,0,0,0"
                 VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
      <local:MiniWave Grid.Column="2" x:Name="Signal" Height="32" Margin="9,0,14,0"/>
+     <StackPanel Name="ScreenInfo" Grid.Column="2" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" Orientation="Horizontal">
+      <Border x:Name="CaptureType" VerticalAlignment="Center" Margin="0,0,7,0"/>
+      <TextBlock x:Name="Dimensions" FontSize="13" Foreground="#D7E3F3" VerticalAlignment="Center"/>
+     </StackPanel>
      <Grid Grid.Column="2" Name="Paused" Margin="9,0,14,0" Visibility="Collapsed">
       <Line Stretch="Fill" VerticalAlignment="Center" X1="0" X2="1" Y1="0" Y2="0" Stroke="#ABBDCC" StrokeThickness="2.5" StrokeDashArray=".2 1.8" StrokeDashCap="Round"/>
       <TextBlock VerticalAlignment="Center" HorizontalAlignment="Center" Background="#1D2431" Padding="8,2" Name="PauseText" Text="已暂停" Foreground="#FFCD84" FontSize="13"/>
@@ -98,6 +102,9 @@
       <Rectangle Width="1" Height="18" Fill="#30FFFFFF" Margin="0,0,6,0"/>
       <Button Name="Recopy" AutomationProperties.Name="再次复制" ToolTip="再次复制" Background="Transparent" Click="OnRecopy">
        <Path Stroke="White" StrokeThickness="1.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M5,0 H12 Q14,0 14,2 V10 Q14,12 12,12 H5 Q3,12 3,10 V2 Q3,0 5,0 Z M0,4 V12 Q0,15 3,15 H10"/>
+      </Button>
+      <Button Name="OpenVideo" Visibility="Collapsed" AutomationProperties.Name="查看视频" ToolTip="查看视频" Background="Transparent" Click="OnOpen">
+       <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="15" Foreground="White" Text="&#xE8A7;"/>
       </Button>
      </StackPanel>
     </Grid>

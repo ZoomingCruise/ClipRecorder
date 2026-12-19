@@ -9,7 +9,7 @@ using System.Windows.Threading;
 namespace QingLuYin;
 internal partial class RecorderWindow
 {
-    private bool modal,keyMode;
+    private bool modal,keyMode,editingScreenKey;
     private int editCode,editMods;
     private Border? keyboardField;
     private StackPanel draft=Stack(true);
@@ -53,7 +53,7 @@ internal partial class RecorderWindow
     }
     private void OpenDialog(string title,string explain,UIElement contents,Action save,UIElement focus,bool key)
     {
-        modal=true;keyMode=key;normal.IsEnabled=false;
+        modal=true;keyMode=key;normal.IsEnabled=false;PauseMovie();
         if(output?.PlaybackState==NAudio.Wave.PlaybackState.Playing)Play();
         var details=T(explain);details.TextWrapping=TextWrapping.Wrap;details.LineHeight=22;details.Margin=Gap(12,0,18);
         message=T("",13,"Red");message.TextWrapping=TextWrapping.Wrap;message.Visibility=Visibility.Collapsed;message.Margin=Gap(6);
@@ -82,24 +82,30 @@ internal partial class RecorderWindow
     private void SetCandidate(int vk,int mods)
     {
         editCode=vk;editMods=mods;
-        Keys(draft,GlobalKey.Text(vk,mods));Error(GlobalKey.Check(vk,mods));
+        bool conflict=vk!=0 && (editingScreenKey?settings.Key==vk && settings.Mods==mods:Video.Key==vk && Video.Mods==mods);
+        Keys(draft,GlobalKey.Text(vk,mods));
+        Error(conflict?"此快捷键已用于"+(editingScreenKey?"录音":"录屏")+"，请换一个。":GlobalKey.Check(vk,mods));
         keyboardField?.Focus();
     }
-    private void EditKey()
+    private void EditKey()=>EditShortcut(false);
+    private void EditScreenKey()=>EditShortcut(true);
+    private void EditShortcut(bool screen)
     {
+        editingScreenKey=screen;
         draft=Stack(true);draft.HorizontalAlignment=HorizontalAlignment.Center;
         keyboardField=Card(draft,"Button",4);keyboardField.Focusable=true;keyboardField.Cursor=Cursors.IBeam;
         keyboardField.MouseLeftButtonDown+=(_,_)=>keyboardField?.Focus();
         keyboardField.Height=62;keyboardField.BorderThickness=new(1,1,1,2);keyboardField.BorderBrush=C("Accent");
         var label=T("请按下想用的单键或组合键",13,"Muted");label.Margin=Gap(0,0,6);
-        var actions=Row((-1,Link("恢复默认值（F8）",()=>SetCandidate(119,0))),(0,new Border()),(-1,Link("停用快捷键",()=>SetCandidate(0,0))));
+        var actions=Row((-1,Link(screen?"恢复默认值（F9）":"恢复默认值（F8）",()=>SetCandidate(screen?120:119,0))),(0,new Border()),(-1,Link("停用快捷键",()=>SetCandidate(0,0))));
         actions.Margin=new(-6,10,-6,0);
-        OpenDialog("录音快捷键","在其他应用中也能用。按一下开始，再按一下停止。",Stack(false,label,keyboardField,actions),()=>{
-            if(!global!.Assign(editCode,editMods)){Error("快捷键已被占用，请换一个按键。");keyboardField?.Focus();return;}
-            settings.Key=editCode;settings.Mods=editMods;
+        OpenDialog(screen?"录屏快捷键":"录音快捷键",screen?"按一下选择录屏范围，录制中再按一下停止并复制。":"在其他应用中也能用。按一下开始，再按一下停止。",Stack(false,label,keyboardField,actions),()=>{
+            if(!(screen?screenKey:global)!.Assign(editCode,editMods)){Error("快捷键已被占用，请换一个按键。");keyboardField?.Focus();return;}
+            if(screen){Video.Key=editCode;Video.Mods=editMods;}
+            else{settings.Key=editCode;settings.Mods=editMods;}
             Save();CloseDialog();Refresh();
         },keyboardField,true);
-        SetCandidate(settings.Key,settings.Mods);
+        SetCandidate(screen?Video.Key:settings.Key,screen?Video.Mods:settings.Mods);
     }
     private void KeyDownInWindow(object sender,KeyEventArgs e)
     {
@@ -112,7 +118,7 @@ internal partial class RecorderWindow
         int vk=KeyInterop.VirtualKeyFromKey(key);
         if(vk==0){Error("请使用其他按键。");return;}
         SetCandidate(vk,(int)Keyboard.Modifiers);
-        if(editMods==0 && vk is >=48 and <=57 or >=65 and <=90 or 32 or >=33 and <=40)
+        if(submit.IsEnabled && editMods==0 && vk is >=48 and <=57 or >=65 and <=90 or 32 or >=33 and <=40)
         {message.Text="单键会影响其他应用中的正常输入，建议加上 Ctrl 或 Alt。";message.Visibility=Visibility.Visible;}
     }
     private void EditTime(bool single)
@@ -149,10 +155,10 @@ internal partial class RecorderWindow
         }
         var nums=Row((184,Number(d,99,"天")),(0,Number(h,23,"小时")));
         var reset=Link("恢复默认值（1 小时）",()=>{d.Text="0";h.Text="1";});reset.HorizontalAlignment=HorizontalAlignment.Left;reset.Margin=Gap(13,-6);
-        OpenDialog(single?"更改本次录音的保留时间":"文件保留时间",
-            single?"仅修改本次录音的保留时间，从录音结束时开始计算。":"录音结束后开始计时。到期仅删除临时文件，已粘贴的副本不受影响。",Stack(false,nums,reset),()=>{
+        OpenDialog(single?"更改本次文件的保留时间":"文件保留时间",
+            single?"仅修改本次文件的保留时间，从录制结束时开始计算。":"录音和录屏共用此设置。到期仅删除临时文件，已粘贴的副本不受影响。",Stack(false,nums,reset),()=>{
                 var hours=Read();if(hours==0)return;
-                if(single){clip=old!.ChangeHours(hours);ExpiryText();}
+                if(single){try{clip=old!.ChangeHours(hours);ExpiryText();}catch(Exception e){Error(e.Message);return;}}
                 else {settings.Hours=hours;Save();Refresh();}
                 CloseDialog();
             },d,false);

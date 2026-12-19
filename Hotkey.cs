@@ -19,16 +19,17 @@ internal sealed class GlobalKey: IDisposable
     public int KeyCode {get;private set;}
     public int Mods {get;private set;}
     public bool Enabled=>active!=0;
-    public GlobalKey(Window window, Action toggle)
+    private readonly int baseId;
+    public GlobalKey(Window window, Action toggle,int baseId=0x712)
     {
         source=HwndSource.FromHwnd(new WindowInteropHelper(window).EnsureHandle())!;
-        this.toggle=toggle;
+        this.toggle=toggle;this.baseId=baseId;
         source.AddHook(Hook);
     }
     public bool Assign(int vk,int modifiers)
     {
         if(vk==KeyCode && modifiers==Mods && (Enabled || vk==0))return true;
-        int next=active==0x712?0x713:0x712;
+        int next=active==baseId?baseId+1:baseId;
         // Acquire the new registration first. A conflict leaves the previous binding intact.
         if(vk!=0 && !RegisterHotKey(source.Handle,next,(uint)modifiers|0x4000,(uint)vk))return false;
         if(active!=0)UnregisterHotKey(source.Handle,active);

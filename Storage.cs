@@ -11,6 +11,22 @@ using System.Windows;
 
 namespace QingLuYin;
 
+internal enum CaptureKind { Region, Display, Window }
+
+internal sealed class VideoSettings
+{
+    public int Key {get;set;}=0x78;
+    public int Mods {get;set;}
+    public bool Mic {get;set;}=true;
+    public bool Desktop {get;set;}=true;
+    public string? MicId {get;set;}
+    public string? OutputId {get;set;}
+    public bool Cursor {get;set;}=true;
+    public int Height {get;set;}=1080;
+    public int Fps {get;set;}=30;
+    public CaptureKind Kind {get;set;}
+}
+
 internal sealed class Settings
 {
     public bool Mic {get;set;}=true;
@@ -21,6 +37,11 @@ internal sealed class Settings
     public int Key {get;set;}=0x77; // F8
     public int Mods {get;set;}
     public bool? Dark {get;set;}
+    public string? AudioFolder {get;set;}
+    public string? VideoFolder {get;set;}
+    public string Folder(bool video)=>(video?VideoFolder:AudioFolder)??Store.DefaultFolder(video);
+    public VideoSettings? Screen {get;set;}
+    public VideoSettings GetScreen()=>Screen??=new VideoSettings { Mic=Mic,Desktop=Desktop,MicId=MicId,OutputId=OutputId };
     public static Settings Load()
     {
         try
@@ -28,6 +49,13 @@ internal sealed class Settings
             var s=JsonSerializer.Deserialize<Settings>(File.ReadAllText(Path.Combine(Store.Root,"settings.json")))??new();
             s.Hours=Math.Clamp(s.Hours,1,2399);
             if(s.Key<0 || s.Key>254 || (s.Mods&~7)!=0){s.Key=0x77;s.Mods=0;}
+            if(s.Screen is { } v)
+            {
+                if(v.Key<0 || v.Key>254 || (v.Mods&~7)!=0){v.Key=120;v.Mods=0;}
+                if(!Enum.IsDefined(v.Kind))v.Kind=CaptureKind.Region;
+                if(v.Fps!=60)v.Fps=30;
+                if(v.Height!=720)v.Height=1080;
+            }
             return s;
         }
         catch{return new();}
@@ -36,6 +64,7 @@ internal sealed class Settings
 }
 internal sealed record Clip(string Path, DateTimeOffset End, int Hours, TimeSpan Length, string Sources)
 {
+    public bool IsVideo=>Path.EndsWith(".mp4",StringComparison.OrdinalIgnoreCase);
     public DateTimeOffset Expires => End.AddHours(Hours);
     public Clip ChangeHours(int value)
     {
@@ -46,28 +75,18 @@ internal sealed record Clip(string Path, DateTimeOffset End, int Hours, TimeSpan
 }
 internal static partial class Store
 {
-    public static string Root {get;}=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"QingLuYin");
+    public static string Root=>Program.DataRoot;
     private static string AudioRoot=>Path.Combine(Root,"Recordings");
-    public static string NewFolder()=>Path.Combine(AudioRoot,Guid.NewGuid().ToString("N"));
+
     public static void Atomic(string path,string text)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path+".new",text);
         File.Move(path+".new",path,true);
     }
-    public static void Mark(string path,DateTimeOffset expires)=>
-        Atomic(Path.Combine(Path.GetDirectoryName(path)!,"expires.utc"),expires.ToUnixTimeMilliseconds().ToString());
-    public static Clip Complete(string partial,DateTimeOffset ended,int hours,TimeSpan length,string sources)
-    {
-        var name="录音_"+ended.LocalDateTime.ToString("yyyyMMdd_HHmmss")+Path.GetExtension(partial);
-        var destination=Path.Combine(Path.GetDirectoryName(partial)!,name);
-        Mark(partial,ended.AddHours(hours));
-        File.Move(partial,destination);
-        return new(destination,ended,hours,length,sources);
-    }
     public static DataObject FileData(string path)
     {
-        if(!File.Exists(path))throw new FileNotFoundException("录音文件已被移动或删除。");
+        if(!File.Exists(path))throw new FileNotFoundException("文件已被移动或删除。");
         var data = new DataObject();
         data.SetFileDropList(new StringCollection{path});
         return data;
@@ -96,15 +115,15 @@ internal static partial class Store
         catch{return false;}
     }
 
-    [GeneratedRegex(@"^(?:录音_[0-9]{8}_[0-9]{6}|capture)\.(?:m4a|wav)$",RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:(?:录音_[0-9]{8}_[0-9]{6}|capture)\.(?:m4a|wav)|(?:录屏_[0-9]{8}_[0-9]{6}|capture)\.mp4)$",RegexOptions.CultureInvariant)]
     private static partial Regex OwnedName();
-    // Never follow directory junctions or load file paths from a writable manifest.
-    public static bool Sweep(string? testRoot=null,bool recover=false)
+    // Old versions kept one GUID directory per clip with an expires.utc marker.
+    public static bool Sweep(bool recover=false)
     {
-        string root=testRoot??AudioRoot;
-        bool pending=false;
-        if(!Directory.Exists(root))return false;
-        if(File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint))return false;
+        string root=AudioRoot;
+        bool pending=SweepIndex(recover);
+        if(!Directory.Exists(root))return pending;
+        if(File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint))return pending;
         foreach(var folder in Directory.GetDirectories(root))
         {
             if(!Guid.TryParseExact(Path.GetFileName(folder),"N",out _))continue;
@@ -142,7 +161,7 @@ internal static partial class Store
     }
     public static void CleanupLoop()
     {
-        using var single=new Mutex(true,@"Local\QingLuYin.Cleanup.1",out var owner);
+        using var single=new Mutex(true,@"Local\QingLuYin.Cleanup.2",out var owner);
         if(!owner)return;
         try {while(Sweep())Thread.Sleep(3000);} finally{single.ReleaseMutex();}
     }

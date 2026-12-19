@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Storage.cs" Link="Storage.cs" />
+    <Compile Include="../RecordingFiles.cs" Link="RecordingFiles.cs" />
+  </ItemGroup>
+</Project>
