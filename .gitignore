@@ -1,0 +1,20 @@
+# .NET build and publish output
+[Bb]in/
+[Oo]bj/
+[Pp]ublish/
+artifacts/
+TestResults/
+*_wpftmp.csproj
+
+# IDE and machine-local files
+.vs/
+.idea/
+*.user
+*.suo
+*.log
+Thumbs.db
+Desktop.ini
+
+# Local recordings and preferences
+Recordings/
+settings.json
