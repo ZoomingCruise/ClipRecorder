@@ -1,8 +1,8 @@
-# 轻录音 QingLuYin · Windows 录音与录屏
+# ClipRecorder 轻录音 · Windows 录音与录屏
 
 轻录音是一款常驻 Windows 系统托盘的录音和录屏工具。用全局快捷键录下语音、电脑声音或屏幕，停止后直接按 **Ctrl + V**，就能把音频或视频文件粘贴到聊天窗口、问题单或文件夹。
 
-**QingLuYin is a Windows screen recorder and audio recorder that copies the finished file to the clipboard.** Capture a region, a monitor or an application window. Record microphone and system audio together, use either source alone, or make a silent MP4.
+**ClipRecorder is a Windows screen recorder and audio recorder that copies the finished file to the clipboard.** Capture a region, a monitor or an application window. Record microphone and system audio together, use either source alone, or make a silent MP4.
 
 [快速上手](#快速上手) · [完整使用说明](./使用说明.md) · [English guide](#english-guide) · [Build from source](#build-from-source)
 
@@ -31,7 +31,7 @@
 
 ## English guide
 
-QingLuYin runs in the Windows system tray. It works well for recording a quick voice note, narrating a software demo or attaching a bug reproduction video to an issue. The interface is in Simplified Chinese. Recordings are processed locally. The app does not upload clips or create sharing links.
+ClipRecorder runs in the Windows system tray. It works well for recording a quick voice note, narrating a software demo or attaching a bug reproduction video to an issue. The interface is in Simplified Chinese. Recordings are processed locally. The app does not upload clips or create sharing links.
 
 1. [Build and run the app](#build-from-source). Click the blue waveform icon in the notification area to open settings. Both global hotkeys are customizable.
 2. **Audio recording** — On the 录音 tab, select 麦克风 (microphone), 电脑声音 (system audio via WASAPI loopback) or both. Press **F8** to start and press it again to stop. The app encodes AAC in M4A with a WAV fallback.
@@ -55,8 +55,8 @@ The default retention period is **one hour**. It also applies to custom recordin
 Use Windows 10 version 2004 or later, including Windows 11, on x64. Install the .NET 8 SDK for development. The published executable requires the .NET 8 Desktop Runtime (x64), Windows media features and the Visual C++ 2015–2022 x64 runtime.
 
 ```powershell
-git clone https://github.com/ZoomingCruise/QingLuYin.git
-cd QingLuYin
+git clone https://github.com/ZoomingCruise/ClipRecorder.git
+cd ClipRecorder
 dotnet publish .\QingLuYin.csproj -c Release -o .\publish
 & ".\publish\轻录音.exe"
 ```
